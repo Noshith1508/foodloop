@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Volunteer Dashboard — FoodLoop</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<div class="page">
+  <div class="section-title">
+    <h2>My assigned pickups</h2>
+    <span class="count" id="pickupCount"></span>
+  </div>
+  <div id="pickupList"></div>
+</div>
+
+<div id="verifyModal" style="display:none; position:fixed; inset:0; background:rgba(27,36,32,0.5); align-items:center; justify-content:center; z-index:50;">
+  <div class="card" style="max-width:380px; width:90%;">
+    <h3>Confirm delivery</h3>
+    <p class="helper-text" style="margin-top:-6px;">In a real pickup you'd scan the donor's QR on-site — shown here for demo convenience.</p>
+    <input type="text" id="verifyCode" placeholder="e.g. A7XQ2B" style="text-transform:uppercase;" />
+    <div style="display:flex; gap:10px; margin-top:16px;">
+      <button class="btn btn-outline" id="cancelVerify" style="flex:1;">Cancel</button>
+      <button class="btn btn-primary" id="confirmVerify" style="flex:1;">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const user = FoodLoop.requireRole(['volunteer']);
+FoodLoop.renderTopbar('/volunteer.html');
+let verifyingPostId = null;
+
+async function loadPickups() {
+  const posts = await FoodLoop.api('/food?volunteerId=' + user.id);
+  document.getElementById('pickupCount').textContent = posts.length + ' total';
+  const list = document.getElementById('pickupList');
+  if (!posts.length) {
+    list.innerHTML = '<div class="card empty-state"><div class="glyph"></div><p>No pickups assigned to you yet. NGOs will assign you from their dashboard.</p></div>';
+    return;
+  }
+  list.innerHTML = posts.map(p => `
+    <div class="donation-item">
+      <div class="meta">
+        <h4>${p.foodName} · ${p.quantity} meals</h4>
+        <div class="sub">Pickup at: ${p.pickupLocation}</div>
+        <div class="pill-row">${FoodLoop.statusBadge(p.status)} ${p.status !== 'completed' ? FoodLoop.urgencyBadge(p.urgency) : ''}</div>
+      </div>
+      ${p.pickupCode && p.status !== 'completed' ? `
+        <div style="text-align:center;">
+          <img src="${p.qrDataUrl}" alt="Pickup QR code" style="width:100px; height:100px; border-radius:10px; border:1px solid var(--line); display:block; margin-bottom:6px;" />
+          <div class="code-display" style="font-size:1rem; padding:6px 10px;">${p.pickupCode}</div>
+        </div>` : ''}
+      <div class="actions">
+        ${p.status !== 'completed' ? `<button class="btn btn-amber btn-sm" data-verify="${p.id}">Mark picked up</button>` : '<span class="helper-text">Delivered ✓</span>'}
+      </div>
+    </div>
+  `).join('');
+  list.querySelectorAll('[data-verify]').forEach(btn => btn.addEventListener('click', () => openVerify(btn.dataset.verify)));
+}
+
+function openVerify(id) {
+  verifyingPostId = id;
+  document.getElementById('verifyCode').value = '';
+  document.getElementById('verifyModal').style.display = 'flex';
+}
+document.getElementById('cancelVerify').addEventListener('click', () => document.getElementById('verifyModal').style.display = 'none');
+document.getElementById('confirmVerify').addEventListener('click', async () => {
+  const code = document.getElementById('verifyCode').value.trim();
+  try {
+    await FoodLoop.api(`/food/${verifyingPostId}/verify-pickup`, { method: 'POST', body: { code } });
+    FoodLoop.toast('Delivery confirmed — great work! 🎉', 'success');
+    document.getElementById('verifyModal').style.display = 'none';
+    loadPickups();
+  } catch (err) { FoodLoop.toast(err.message, 'error'); }
+});
+
+loadPickups();
+setInterval(loadPickups, 15000);
+</script>
+</body>
+</html>

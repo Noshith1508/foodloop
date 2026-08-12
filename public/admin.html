@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Impact Dashboard — FoodLoop</title>
+<link rel="stylesheet" href="/css/style.css" />
+<style>
+  .impact-hero { text-align: center; padding: 10px 0 30px; }
+  .impact-hero .stat-value { font-size: 3rem; }
+</style>
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<div class="page">
+  <div class="impact-hero">
+    <span class="badge badge-normal" style="margin-bottom:10px;">Live impact</span>
+    <h2 style="font-size:2rem;">FoodLoop's rescue record so far</h2>
+  </div>
+
+  <div class="grid-4">
+    <div class="stat-card"><span class="stat-value" id="meals">–</span><span class="stat-label">Meals rescued</span></div>
+    <div class="stat-card"><span class="stat-value" id="pickups">–</span><span class="stat-label">Successful pickups</span></div>
+    <div class="stat-card"><span class="stat-value" id="donors">–</span><span class="stat-label">Active donors</span></div>
+    <div class="stat-card"><span class="stat-value" id="ngos">–</span><span class="stat-label">NGO partners</span></div>
+  </div>
+
+  <div class="grid-2" style="margin-top:18px;">
+    <div class="stat-card"><span class="stat-value" id="kg">–</span><span class="stat-label">Estimated food diverted (kg)</span></div>
+    <div class="stat-card"><span class="stat-value" id="co2">–</span><span class="stat-label">Estimated CO₂e avoided (kg)</span></div>
+  </div>
+
+  <div class="card" style="margin-top:24px;">
+    <h3>How these estimates are calculated</h3>
+    <p id="methodology" class="helper-text" style="font-size:0.85rem;"></p>
+  </div>
+
+  <div class="section-title" style="margin-top:36px;">
+    <h2>Live donation feed</h2>
+  </div>
+  <div id="feed"></div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+FoodLoop.renderTopbar('/admin.html');
+
+async function loadImpact() {
+  const stats = await FoodLoop.api('/impact');
+  document.getElementById('meals').textContent = stats.mealsRescued;
+  document.getElementById('pickups').textContent = stats.successfulPickups;
+  document.getElementById('donors').textContent = stats.activeDonors;
+  document.getElementById('ngos').textContent = stats.ngoPartners;
+  document.getElementById('kg').textContent = stats.kgDiverted;
+  document.getElementById('co2').textContent = stats.co2AvoidedKg;
+  document.getElementById('methodology').textContent =
+    `Meal weight assumed at ${stats.methodology.avgMealKg} kg/meal; CO₂e avoided assumed at ${stats.methodology.co2ePerKg} kg CO₂e per kg of food rescued. ${stats.methodology.note}`;
+}
+
+async function loadFeed() {
+  const posts = await FoodLoop.api('/food');
+  const list = document.getElementById('feed');
+  if (!posts.length) {
+    list.innerHTML = '<div class="card empty-state"><div class="glyph"></div><p>No donations posted yet.</p></div>';
+    return;
+  }
+  list.innerHTML = posts.slice(0, 20).map(p => `
+    <div class="donation-item">
+      <div class="meta">
+        <h4>${p.foodName} · ${p.quantity} meals</h4>
+        <div class="sub">${p.pickupLocation}</div>
+        <div class="pill-row">${FoodLoop.statusBadge(p.status)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+loadImpact();
+loadFeed();
+setInterval(() => { loadImpact(); loadFeed(); }, 15000);
+</script>
+</body>
+</html>

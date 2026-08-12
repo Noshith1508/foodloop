@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NGO Dashboard — FoodLoop</title>
+<link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div id="topbar" class="topbar"></div>
+
+<div class="page">
+  <div class="section-title">
+    <h2>Available donations near you</h2>
+    <span class="count" id="availCount"></span>
+  </div>
+  <p class="helper-text" style="margin-top:-10px;">Sorted by FoodLoop's match score for your organization.</p>
+  <div id="availableList"></div>
+
+  <div class="section-title" style="margin-top:44px;">
+    <h2>My accepted donations</h2>
+    <span class="count" id="acceptedCount"></span>
+  </div>
+  <div id="acceptedList"></div>
+</div>
+
+<!-- Verify pickup modal -->
+<div id="verifyModal" style="display:none; position:fixed; inset:0; background:rgba(27,36,32,0.5); align-items:center; justify-content:center; z-index:50;">
+  <div class="card" style="max-width:380px; width:90%;">
+    <h3>Verify pickup</h3>
+    <p class="helper-text" style="margin-top:-6px;">Enter the pickup code shown on the donor's QR code / receipt.</p>
+    <input type="text" id="verifyCode" placeholder="e.g. A7XQ2B" style="text-transform:uppercase;" />
+    <div style="display:flex; gap:10px; margin-top:16px;">
+      <button class="btn btn-outline" id="cancelVerify" style="flex:1;">Cancel</button>
+      <button class="btn btn-primary" id="confirmVerify" style="flex:1;">Confirm pickup</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+const user = FoodLoop.requireRole(['ngo']);
+FoodLoop.renderTopbar('/ngo.html');
+let verifyingPostId = null;
+
+async function loadAvailable() {
+  const posts = await FoodLoop.api('/food?status=posted&forNgo=' + user.id);
+  document.getElementById('availCount').textContent = posts.length + ' open';
+  const list = document.getElementById('availableList');
+  if (!posts.length) {
+    list.innerHTML = '<div class="card empty-state"><div class="glyph"></div><p>No open donations right now. New posts will appear here instantly.</p></div>';
+    return;
+  }
+  list.innerHTML = posts.map(p => `
+    <div class="donation-item">
+      <div class="meta">
+        <h4>${p.foodName} · ${p.quantity} meals</h4>
+        <div class="sub">${p.pickupLocation} ${p.distanceKm !== null ? '· ' + p.distanceKm + ' km' : ''}</div>
+        <div class="pill-row">
+          ${FoodLoop.urgencyBadge(p.urgency)}
+          <span class="pill">${p.foodType}</span>
+        </div>
+      </div>
+      <div class="score">${p.matchScore !== null ? p.matchScore + '%' : ''}</div>
+      <div class="actions">
+        <button class="btn btn-primary btn-sm" data-accept="${p.id}">Accept</button>
+        <button class="btn btn-ghost btn-sm" data-reject="${p.id}">Pass</button>
+      </div>
+    </div>
+  `).join('');
+
+  list.querySelectorAll('[data-accept]').forEach(btn => btn.addEventListener('click', () => acceptPost(btn.dataset.accept)));
+  list.querySelectorAll('[data-reject]').forEach(btn => btn.addEventListener('click', () => rejectPost(btn.dataset.reject)));
+}
+
+async function acceptPost(id) {
+  try {
+    await FoodLoop.api(`/food/${id}/accept`, { method: 'POST', body: { ngoId: user.id } });
+    FoodLoop.toast('Donation accepted — pickup code generated.', 'success');
+    loadAvailable();
+    loadAccepted();
+  } catch (err) { FoodLoop.toast(err.message, 'error'); }
+}
+
+async function rejectPost(id) {
+  await FoodLoop.api(`/food/${id}/reject`, { method: 'POST' });
+  FoodLoop.toast('Passed on this donation.');
+  loadAvailable();
+}
+
+async function loadAccepted() {
+  const posts = await FoodLoop.api('/food?ngoId=' + user.id);
+  const active = posts.filter(p => p.status !== 'posted');
+  document.getElementById('acceptedCount').textContent = active.length + ' total';
+  const volunteers = await FoodLoop.api('/auth?role=volunteer');
+
+  const list = document.getElementById('acceptedList');
+  if (!active.length) {
+    list.innerHTML = '<div class="card empty-state"><div class="glyph"></div><p>Accepted donations will show up here with pickup codes.</p></div>';
+    return;
+  }
+  list.innerHTML = active.map(p => `
+    <div class="donation-item">
+      <div class="meta">
+        <h4>${p.foodName} · ${p.quantity} meals</h4>
+        <div class="sub">${p.pickupLocation}</div>
+        <div class="pill-row">${FoodLoop.statusBadge(p.status)} ${p.status !== 'completed' ? FoodLoop.urgencyBadge(p.urgency) : ''}</div>
+        ${p.status === 'accepted' ? `
+          <div style="margin-top:10px;">
+            <select data-assign="${p.id}" style="width:auto; display:inline-block;">
+              <option value="">Assign a volunteer (optional)...</option>
+              ${volunteers.map(v => `<option value="${v.id}">${v.name}</option>`).join('')}
+            </select>
+          </div>` : ''}
+      </div>
+      ${p.pickupCode ? `
+        <div style="text-align:center;">
+          <img src="${p.qrDataUrl}" alt="Pickup QR code" style="width:100px; height:100px; border-radius:10px; border:1px solid var(--line); display:block; margin-bottom:6px;" />
+          <div class="code-display" style="font-size:1rem; padding:6px 10px;">${p.pickupCode}</div>
+        </div>` : ''}
+      <div class="actions">
+        ${p.status !== 'completed' ? `<button class="btn btn-amber btn-sm" data-verify="${p.id}">Verify pickup</button>` : '<span class="helper-text">Done ✓</span>'}
+      </div>
+    </div>
+  `).join('');
+
+  list.querySelectorAll('[data-assign]').forEach(sel => sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    try {
+      await FoodLoop.api(`/food/${sel.dataset.assign}/assign-volunteer`, { method: 'POST', body: { volunteerId: sel.value } });
+      FoodLoop.toast('Volunteer assigned.', 'success');
+      loadAccepted();
+    } catch (err) { FoodLoop.toast(err.message, 'error'); }
+  }));
+  list.querySelectorAll('[data-verify]').forEach(btn => btn.addEventListener('click', () => openVerify(btn.dataset.verify)));
+}
+
+function openVerify(id) {
+  verifyingPostId = id;
+  document.getElementById('verifyCode').value = '';
+  document.getElementById('verifyModal').style.display = 'flex';
+}
+document.getElementById('cancelVerify').addEventListener('click', () => document.getElementById('verifyModal').style.display = 'none');
+document.getElementById('confirmVerify').addEventListener('click', async () => {
+  const code = document.getElementById('verifyCode').value.trim();
+  try {
+    await FoodLoop.api(`/food/${verifyingPostId}/verify-pickup`, { method: 'POST', body: { code } });
+    FoodLoop.toast('Pickup verified — meals rescued! 🎉', 'success');
+    document.getElementById('verifyModal').style.display = 'none';
+    loadAccepted();
+  } catch (err) { FoodLoop.toast(err.message, 'error'); }
+});
+
+loadAvailable();
+loadAccepted();
+setInterval(() => { loadAvailable(); loadAccepted(); }, 15000);
+</script>
+</body>
+</html>
