@@ -7,12 +7,11 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const { ensureDB } = require('./db');
+const asyncRoute = require('./routes/asyncRoute');
 
 const authRoutes = require('./routes/auth');
 const foodRoutes = require('./routes/food');
 const impactRoutes = require('./routes/impact');
-
-ensureDB();
 
 const app = express();
 
@@ -26,6 +25,15 @@ app.use('/api/auth', authRoutes);
 app.use('/api/food', foodRoutes);
 app.use('/api/impact', impactRoutes);
 
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/api/health', asyncRoute(async (req, res) => {
+  await ensureDB();
+  res.json({ ok: true });
+}));
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error(error);
+  res.status(500).json({ error: 'Internal server error.' });
+});
 
 module.exports = app;

@@ -4,12 +4,12 @@ Connects canteens/restaurants/hostels (**donors**) with verified **NGOs** and **
 using a weighted smart-matching + urgency algorithm, QR-based pickup verification, and a
 live impact dashboard.
 
-## Tech stack (deliberately simple — zero build tools, zero native dependencies)
+## Tech stack (zero frontend build tools)
 
 - **Backend:** Node.js + Express
-- **Storage:** A single JSON file (`data/db.json`), read/written through `db.js`.
-  No database server to install — this avoids native-module compile issues on hackathon
-  day. Swap for Postgres/MongoDB later; the `db.js` interface is the only place you'd touch.
+- **Storage:** Local development uses `data/db.json`. Vercel uses PostgreSQL configured
+  with `DATABASE_URL`; it stores app state in a JSONB row and wraps updates in transactions
+  so data persists across serverless function invocations.
 - **Frontend:** Plain HTML/CSS/JS (no React/build step) — open it, it just works.
 - **QR codes:** `qrcode` npm package (generates a real scannable QR encoding the pickup code).
 - **Passwords:** hashed with `bcryptjs`.
@@ -39,8 +39,7 @@ cd foodloop
 npm install
 ```
 
-This installs 5 lightweight packages (express, bcryptjs, qrcode, cors, nanoid) — no
-native compilation, so it's fast and reliable on Windows/Mac/Linux alike.
+This installs the app dependencies, including the PostgreSQL client used by deployments.
 
 ## 3. Run it
 
@@ -59,8 +58,9 @@ served from the same process.
 
 To stop the server: `Ctrl + C` in the terminal.
 
-To reset all data (start fresh before your live demo): delete `data/db.json` and restart
-the server — it recreates an empty database automatically.
+To reset local data (start fresh before your live demo): delete `data/db.json` and restart
+the server — it recreates an empty database automatically. PostgreSQL storage is initialized
+automatically on first request.
 
 ---
 
@@ -72,7 +72,7 @@ foodloop/
 ├── server.js               Local dev entry point (`npm start`) — imports app.js and listens on a port
 ├── api/index.js             Vercel serverless entry point — imports the same app.js
 ├── vercel.json              Routes all /api/* requests to api/index.js on Vercel
-├── db.js                   JSON file "database" (read/write helpers)
+├── db.js                   Local JSON / hosted PostgreSQL storage adapter
 ├── matching.js              Smart matching + urgency scoring algorithm
 ├── data/db.json             Your local data (auto-created, git-ignored)
 ├── routes/
@@ -141,9 +141,9 @@ Use two points a few km apart so the distance scoring visibly matters in the mat
 
 ### Option A — Render (recommended for your live judged demo)
 
-Render runs your app as a real, always-on process — meaning it uses the exact same
-`data/db.json` file storage as your local machine, with **zero code changes** and no
-risk of data disappearing mid-demo.
+For durable data on Render, use the PostgreSQL `DATABASE_URL` setup described below.
+Alternatively, attach a persistent disk and set `FOODLOOP_DB_FILE` to a path on that
+disk; the default instance filesystem is not durable across restarts.
 
 1. Push this project to GitHub (create a repo, then `git init`, `git add .`, `git commit`,
    `git remote add origin <your-repo-url>`, `git push -u origin main`).
@@ -152,36 +152,37 @@ risk of data disappearing mid-demo.
 4. Settings:
    - **Build command:** `npm install`
    - **Start command:** `npm start`
-   - **Instance type:** Free
+   - **Instance type:** choose one that supports your app's requirements
 5. Click **Create Web Service** — you'll get a live URL like `https://foodloop.onrender.com`
 
 Note: on Render's free tier the service sleeps after 15 minutes of inactivity and takes
 ~30–60 seconds to wake up on the next request — open the link a minute before you go on
 stage so it's already warm.
 
-### Option B — Vercel (good for a shareable link, not for the live demo itself)
+### Option B — Vercel
 
 This project includes `vercel.json` and an `/api/index.js` entry point so it deploys
-cleanly to Vercel. **Important limitation:** Vercel runs your backend as serverless
-functions with no persistent filesystem, so donation data is written to a temporary
-`/tmp` location that **is not guaranteed to persist** between requests or across
-scale-out — fine for showing off a live link, not reliable for a real multi-role demo
-in front of judges.
+cleanly to Vercel. Vercel's function filesystem is temporary, so a PostgreSQL database is
+required for accounts and donations to persist between requests.
 
-1. Push this project to GitHub
-2. Go to **https://vercel.com** → sign up/log in with GitHub → **Add New...** → **Project**
-3. Import your `foodloop` repo
-4. Framework preset: **Other** (Vercel auto-detects this — no changes needed)
-5. Leave build settings as default (no build command needed) → **Deploy**
-6. You'll get a live URL like `https://foodloop-yourname.vercel.app`
+1. Create a PostgreSQL database with a provider such as Supabase or Neon.
+2. Copy the provider's pooled connection string with SSL enabled.
+3. In Vercel, open **Project Settings → Environment Variables** and add `DATABASE_URL`
+   with that connection string. Do not commit the connection string.
+4. Import this GitHub repository as a Vercel project, or redeploy the existing project.
+   Framework preset: **Other**; no build command is needed.
+5. Deploy. The app creates its `foodloop_state` table automatically on first database
+   access. `/api/health` checks database connectivity.
 
-If you want Vercel to be fully reliable too, swap `db.js` for a real hosted database
-(e.g. a free MongoDB Atlas cluster or Vercel Postgres) — ask if you want help with that
-migration.
+The hosted database starts empty; local `data/db.json` is intentionally not uploaded or
+automatically imported. Register demo accounts after deployment.
+
+The current PostgreSQL adapter serializes state changes in one JSONB row. This preserves
+the existing API behavior and prevents lost updates for a small demo. For higher traffic,
+move users and food posts into normalized tables.
 
 ## 10. Where to go next (for your "Future Scope" slide in Round 2)
 
-- Replace the JSON file with Postgres/MongoDB for concurrent multi-user reliability.
 - Real authentication (JWT/session cookies) instead of the demo's localStorage approach.
 - WhatsApp/SMS integration so low-tech NGOs don't need to open a web app.
 - Automatic expiry handling: if no NGO accepts before "available until", re-notify the
